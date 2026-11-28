@@ -59,8 +59,11 @@ function supabaseApi() {
       return check(await sb.from('place_summary').select('*').limit(5000))
     },
     async myVotes(userId) {
-      const rows = check(await sb.from('votes').select('place_id, emoji').eq('user_id', userId))
-      return Object.fromEntries(rows.map((r) => [r.place_id, r.emoji]))
+      const rows = check(await sb.from('votes').select('place_id, emoji, tags').eq('user_id', userId))
+      return {
+        votes: Object.fromEntries(rows.map((r) => [r.place_id, r.emoji])),
+        tags: Object.fromEntries(rows.map((r) => [r.place_id, r.tags || []])),
+      }
     },
     async addPlace(name, lat, lng) {
       return check(await sb.from('places').insert({ name, lat, lng }).select('id').single()).id
@@ -68,12 +71,42 @@ function supabaseApi() {
     async deletePlace(id) {
       check(await sb.from('places').delete().eq('id', id))
     },
-    async setVote(placeId, userId, emoji) {
+    async setVote(placeId, userId, emoji, tags = []) {
       if (emoji == null) {
         check(await sb.from('votes').delete().eq('place_id', placeId).eq('user_id', userId))
       } else {
-        check(await sb.from('votes').upsert({ place_id: placeId, user_id: userId, emoji, updated_at: new Date().toISOString() }))
+        check(await sb.from('votes').upsert({ place_id: placeId, user_id: userId, emoji, tags, updated_at: new Date().toISOString() }))
       }
+    },
+
+    // ---- Liste
+    async listFeed() {
+      return check(await sb.from('list_feed').select('*').order('saves', { ascending: false }).order('created_at', { ascending: false }).limit(300))
+    },
+    async listByCode(code) {
+      return check(await sb.rpc('list_by_code', { c: code }))
+    },
+    async createList({ title, description, visibility }) {
+      return check(await sb.from('lists').insert({ title, description: description || null, visibility }).select('id, code').single())
+    },
+    async updateList(id, fields) {
+      check(await sb.from('lists').update(fields).eq('id', id))
+    },
+    async deleteList(id) {
+      check(await sb.from('lists').delete().eq('id', id))
+    },
+    async myListItems(listIds) {
+      if (!listIds.length) return []
+      return check(await sb.from('list_items').select('id, list_id, place_id, spot_id').in('list_id', listIds))
+    },
+    async addListItem(listId, ref) {
+      check(await sb.from('list_items').insert({ list_id: listId, ...ref }))
+    },
+    async removeListItem(id) {
+      check(await sb.from('list_items').delete().eq('id', id))
+    },
+    async saveList(code, value) {
+      check(await sb.rpc('save_list', { c: code, value }))
     },
 
     // ---- My map
@@ -156,10 +189,22 @@ function mockApi() {
     { id: 3, name: 'Gianicolo', lat: 41.8915, lng: 12.4612, created_by: 'me' },
   ]
   const votes = [
-    { place_id: 1, user_id: 'a', emoji: 4 }, { place_id: 1, user_id: 'b', emoji: 4 }, { place_id: 1, user_id: 'c', emoji: 3 },
-    { place_id: 2, user_id: 'a', emoji: 1 }, { place_id: 2, user_id: 'b', emoji: 4 },
-    { place_id: 3, user_id: 'a', emoji: 2 },
+    { place_id: 1, user_id: 'a', emoji: 4, tags: ['natura', 'cani'] }, { place_id: 1, user_id: 'b', emoji: 4, tags: ['natura', 'vista'] }, { place_id: 1, user_id: 'c', emoji: 3, tags: [] },
+    { place_id: 2, user_id: 'a', emoji: 1, tags: ['bagni'] }, { place_id: 2, user_id: 'b', emoji: 4, tags: ['natura'] },
+    { place_id: 3, user_id: 'a', emoji: 2, tags: ['vista', 'panchine'] },
   ]
+  const lists = [
+    { id: 1, user_id: 'b', username: 'giulia', title: 'Tramonti a Roma', description: 'I miei posti preferiti per la golden hour.', visibility: 'public', code: 'demo1', created_at: new Date().toISOString() },
+  ]
+  const listItems = [{ id: 1, list_id: 1, place_id: 3, spot_id: null, position: 0 }, { id: 2, list_id: 1, place_id: null, spot_id: 1, position: 1 }]
+  const listSaves = [{ list_id: 1, user_id: 'a' }, { list_id: 1, user_id: 'c' }]
+  const listRow = (l) => ({
+    ...l,
+    items: listItems.filter((i) => i.list_id === l.id).length,
+    saves: listSaves.filter((s) => s.list_id === l.id).length,
+    saved: listSaves.some((s) => s.list_id === l.id && s.user_id === 'me'),
+    cover: listItems.some((i) => i.list_id === l.id && i.spot_id) ? 'demo' : null,
+  })
   const marks = [{ id: 1, user_id: 'me', lat: 41.9009, lng: 12.4833, emoji: 3, note: 'Prova', created_at: new Date().toISOString() }]
   const spots = [
     { id: 2, user_id: 'b', username: 'giulia', lat: 41.8986, lng: 12.4769, title: 'Scalinata tranquilla', description: '', photo_path: 'demo', approved: false, created_at: new Date().toISOString() },
@@ -171,7 +216,10 @@ function mockApi() {
     const vs = votes.filter((v) => v.place_id === p.id)
     const c = { 1: 0, 2: 0, 3: 0, 4: 0 }
     vs.forEach((v) => c[v.emoji]++)
-    return { ...p, c1: c[1], c2: c[2], c3: c[3], c4: c[4], total: vs.length, winner: winnerOf(c) }
+    const tc = {}
+    vs.forEach((v) => (v.tags || []).forEach((t) => (tc[t] = (tc[t] || 0) + 1)))
+    const tags = Object.keys(tc).filter((t) => tc[t] >= Math.max(1, Math.ceil(0.3 * vs.length))).sort((a, b) => tc[b] - tc[a])
+    return { ...p, c1: c[1], c2: c[2], c3: c[3], c4: c[4], total: vs.length, winner: winnerOf(c), tags }
   }
   return {
     demo: true,
@@ -182,13 +230,38 @@ function mockApi() {
     async signOut() { user = null; authCb(null) },
     async getProfile() { return { username: 'demo', admin: true, banned: false } },
     async listPlaces() { return wait(places.map(summary)) },
-    async myVotes() { return wait(Object.fromEntries(votes.filter((v) => v.user_id === 'me').map((v) => [v.place_id, v.emoji]))) },
+    async myVotes() {
+      const mine = votes.filter((v) => v.user_id === 'me')
+      return wait({ votes: Object.fromEntries(mine.map((v) => [v.place_id, v.emoji])), tags: Object.fromEntries(mine.map((v) => [v.place_id, v.tags || []])) })
+    },
+    async listFeed() { return wait(lists.filter((l) => l.user_id === 'me' || l.visibility === 'public' || listSaves.some((s) => s.list_id === l.id && s.user_id === 'me')).map(listRow)) },
+    async listByCode(code) {
+      const l = lists.find((x) => x.code === code)
+      return wait(l ? { list: listRow(l), items: listItems.filter((i) => i.list_id === l.id) } : null)
+    },
+    async createList({ title, description, visibility }) {
+      const l = { id: ++seq, user_id: 'me', username: 'demo', title, description, visibility, code: 'c' + seq, created_at: new Date().toISOString() }
+      lists.unshift(l)
+      return wait({ id: l.id, code: l.code })
+    },
+    async updateList(id, fields) { Object.assign(lists.find((l) => l.id === id), fields); return wait() },
+    async deleteList(id) { lists.splice(lists.findIndex((l) => l.id === id), 1); return wait() },
+    async myListItems(ids) { return wait(listItems.filter((i) => ids.includes(i.list_id))) },
+    async addListItem(listId, ref) { listItems.push({ id: ++seq, list_id: listId, place_id: null, spot_id: null, position: 0, ...ref }); return wait() },
+    async removeListItem(id) { listItems.splice(listItems.findIndex((i) => i.id === id), 1); return wait() },
+    async saveList(code, value) {
+      const l = lists.find((x) => x.code === code)
+      const i = listSaves.findIndex((s) => s.list_id === l.id && s.user_id === 'me')
+      if (value && i < 0) listSaves.push({ list_id: l.id, user_id: 'me' })
+      if (!value && i >= 0) listSaves.splice(i, 1)
+      return wait()
+    },
     async addPlace(name, lat, lng) { const id = ++seq; places.push({ id, name, lat, lng, created_by: 'me' }); return wait(id) },
     async deletePlace(id) { places.splice(places.findIndex((p) => p.id === id), 1) },
-    async setVote(placeId, _u, emoji) {
+    async setVote(placeId, _u, emoji, tags = []) {
       const i = votes.findIndex((v) => v.place_id === placeId && v.user_id === 'me')
       if (i >= 0) votes.splice(i, 1)
-      if (emoji != null) votes.push({ place_id: placeId, user_id: 'me', emoji })
+      if (emoji != null) votes.push({ place_id: placeId, user_id: 'me', emoji, tags })
       return wait()
     },
     async listMarks() { return wait([...marks]) },

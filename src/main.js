@@ -18,21 +18,80 @@ if (!isNative) {
   document.documentElement.classList.add('web')
 }
 const TABS = {
-  general: { title: 'General map', icon: '🗺️' },
-  mine: { title: 'My map', icon: '📍' },
-  spot: { title: 'Spot', icon: '📸' },
+  explore: { title: 'Esplora', icon: 'compass' },
+  general: { title: 'General map', icon: 'map' },
+  mine: { title: 'My map', icon: 'pin' },
+  spot: { title: 'Spot', icon: 'camera' },
 }
+
+// Icone a linea (stile Lucide), disegnate in currentColor
+const ICONS = {
+  compass: '<circle cx="12" cy="12" r="9.5"/><path d="m15.8 8.2-2 5.6-5.6 2 2-5.6z"/>',
+  map: '<path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2z"/><path d="M9 4v14M15 6v14"/>',
+  pin: '<path d="M12 21s-7-6.1-7-11a7 7 0 0 1 14 0c0 4.9-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/>',
+  camera: '<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>',
+  search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
+  help: '<circle cx="12" cy="12" r="9.5"/><path d="M9.2 9.2a2.9 2.9 0 0 1 5.6 1c0 1.9-2.8 2.4-2.8 4"/><path d="M12 17.3h.01"/>',
+  refresh: '<path d="M20.5 12a8.5 8.5 0 1 1-2.5-6L20.5 8.5"/><path d="M20.5 3.5v5h-5"/>',
+  locate: '<circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2.5"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/>',
+  close: '<path d="M18 6 6 18M6 6l12 12"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  arrow: '<path d="m9 6 6 6-6 6"/>',
+}
+// Tag dei luoghi (gli stessi valori ammessi dal database, vedi supabase/004_liste_tag.sql)
+const TAGS = {
+  natura: { e: '🌳', l: 'Natura' },
+  vista: { e: '🌅', l: 'Bella vista' },
+  panchine: { e: '🪑', l: 'Panchine' },
+  bagni: { e: '🚻', l: 'Bagni' },
+  sera: { e: '🌙', l: 'Sicuro di sera' },
+  cani: { e: '🐕', l: 'Cani ok' },
+}
+const VIS = {
+  private: { icon: '🔒', label: 'Privata', hint: 'Solo tu' },
+  link: { icon: '🔗', label: 'Con link', hint: 'Chi riceve il link' },
+  public: { icon: '🌍', label: 'Pubblica', hint: 'Tutti, in Esplora' },
+}
+// Canale Telegram di StayChill: novità e nuove versioni dell'APK
+const TELEGRAM_URL = 'https://t.me/StayChillapp'
+const TG_SVG = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M21.5 4.3 2.9 11.5c-1.3.5-1.3 1.2-.2 1.5l4.8 1.5 1.8 5.6c.2.6.4.8.8.8.4 0 .6-.2.9-.5l2.3-2.2 4.7 3.5c.9.5 1.5.2 1.7-.8l3.1-14.6c.3-1.3-.5-1.9-1.3-1.5zM9.4 14.3l8.3-7.6c.4-.3-.1-.5-.6-.2L7.6 13l-.1.1z"/></svg>'
+const tgClosed = () => { try { return localStorage.getItem('tgClosed') === '1' } catch { return false } }
+const tgBox = (closable) => (`
+  <div class="tg">
+    <a class="tg-main" href="${TELEGRAM_URL}" target="_blank" rel="noopener">
+      <span class="tg-ico">${TG_SVG}</span>
+      <span class="tg-txt"><b>Canale Telegram di StayChill</b><small>Novità, aggiornamenti e nuove versioni dell'app. Iscriviti per non perderle.</small></span>
+    </a>
+    ${closable ? `<button class="tg-x" id="tgClose" aria-label="Chiudi">${ico('close', 16)}</button>` : ''}
+  </div>`)
+
+// Link condivisi: aprono sempre la versione web (anche se condivisi dall'APK)
+const SHARE_BASE = isNative ? 'https://lorisb400-code.github.io/staychill-app/' : location.origin + location.pathname
+let pendingLink = (() => {
+  const q = new URLSearchParams(location.search)
+  if (q.get('lista')) return { kind: 'list', v: q.get('lista') }
+  if (q.get('luogo')) return { kind: 'place', v: +q.get('luogo') }
+  if (q.get('spot')) return { kind: 'spot', v: +q.get('spot') }
+  return null
+})()
+
+const ico = (name, size = 22) =>
+  `<svg class="ic" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name]}</svg>`
 
 const state = {
   user: null,
   username: '',
   admin: false,
   banned: false,
-  tab: 'general',
+  tab: 'explore',
+  me: null, // ultima posizione GPS nota
   places: [],
   myVotes: {},
+  myTags: {},
   marks: [],
   spots: [],
+  lists: [],
+  tagFilter: null,
   placing: false,
 }
 
@@ -109,6 +168,7 @@ function renderLogin(mode = 'login') {
       <div class="logo">${emojiHTML(4, 56)}</div>
       <h1>StayChill</h1>
       <p>La mappa dei posti, valutata da chi ci è stato.</p>
+      <div class="auth-emojis">${[4, 3, 2, 1].map((n) => `<span>${emojiHTML(n, 26)}</span>`).join('')}</div>
     </div>
     <form class="auth-card" id="authForm" novalidate>
       <div class="seg">
@@ -119,6 +179,7 @@ function renderLogin(mode = 'login') {
       <label>Email<input name="email" type="email" autocomplete="email" required></label>
       <label>Password<input name="password" type="password" autocomplete="${mode === 'signup' ? 'new-password' : 'current-password'}" minlength="6" required></label>
       <button class="btn primary" type="submit">${mode === 'signup' ? 'Crea account' : 'Entra'}</button>
+      ${pendingLink ? `<p class="hint">Accedi per aprire ${pendingLink.kind === 'list' ? 'la lista' : 'il posto'} che ti hanno condiviso.</p>` : ''}
       ${!configured ? '<p class="hint">Modalità demo: i dati non vengono salvati.</p>' : ''}
     </form>
     ${installHint()}
@@ -156,19 +217,24 @@ function installHint() {
 function renderShell() {
   app.innerHTML = `
   <header class="top">
-    <div class="brand">${emojiHTML(4, 22)}<span>StayChill</span></div>
-    <div class="tab-title" id="tabTitle"></div>
-    <button class="icon-btn" id="searchBtn" aria-label="Cerca">🔍</button>
-    <button class="icon-btn" id="accountBtn" aria-label="Account">👤</button>
+    <button class="search-pill" id="searchBtn" aria-label="Cerca">
+      <span class="brand-dot">${emojiHTML(4, 20)}</span>
+      <span class="sp-txt">Cerca su StayChill</span>
+      ${ico('search', 20)}
+    </button>
+    <a class="tg-top" href="${TELEGRAM_URL}" target="_blank" rel="noopener" aria-label="Canale Telegram di StayChill">${TG_SVG}</a>
+    <button class="avatar" id="accountBtn" aria-label="Account">${esc((state.username || '?').slice(0, 1).toUpperCase())}</button>
   </header>
   <main class="stage">
     <div class="search" id="search" hidden>
       <form class="search-bar" id="searchForm" autocomplete="off">
         <input id="searchInput" type="search" enterkeyhint="search" placeholder="Cerca un luogo, una via, una città…">
-        <button type="button" class="icon-btn" id="searchClose" aria-label="Chiudi">✕</button>
+        <button type="button" class="icon-btn" id="searchClose" aria-label="Chiudi">${ico('close', 20)}</button>
       </form>
       <div class="search-results" id="searchResults"></div>
     </div>
+    <div class="explore" id="explore"><p class="ex-loading"><span class="spinner"></span></p></div>
+    <div class="tag-bar" id="tagBar"></div>
     <div id="map"></div>
     <div class="crosshair" id="crosshair" hidden><div></div></div>
     <div class="place-bar" id="placeBar" hidden>
@@ -177,14 +243,14 @@ function renderShell() {
       <button class="btn primary" id="placeOk">Qui</button>
     </div>
     <div class="map-tools">
-      <button class="icon-btn round" id="legendBtn" aria-label="Legenda">?</button>
-      <button class="icon-btn round" id="refreshBtn" aria-label="Aggiorna">⟳</button>
-      <button class="icon-btn round" id="locateBtn" aria-label="La mia posizione">◎</button>
+      <button class="icon-btn round" id="legendBtn" aria-label="Legenda">${ico('help', 20)}</button>
+      <button class="icon-btn round" id="refreshBtn" aria-label="Aggiorna">${ico('refresh', 20)}</button>
+      <button class="icon-btn round" id="locateBtn" aria-label="La mia posizione">${ico('locate', 20)}</button>
     </div>
-    <button class="fab" id="fab" aria-label="Aggiungi">+</button>
+    <button class="fab" id="fab" aria-label="Aggiungi">${ico('plus', 30)}</button>
   </main>
   <nav class="tabs">
-    ${Object.entries(TABS).map(([k, t]) => `<button data-tab="${k}"><span class="ti">${t.icon}</span><span>${t.title}</span></button>`).join('')}
+    ${Object.entries(TABS).map(([k, t]) => `<button data-tab="${k}"><span class="ti">${ico(t.icon, 22)}</span><span>${t.title}</span></button>`).join('')}
   </nav>
   <div class="backdrop" id="backdrop"></div>
   <section class="sheet" id="sheet" aria-live="polite"><div class="grip"></div><div id="sheetBody"></div></section>
@@ -212,8 +278,76 @@ function renderShell() {
   $('#backdrop').onclick = closeSheet
   enableSheetDrag()
 
-  switchTab('general')
+  switchTab('explore')
   locate(false)
+  if (!tourSeen()) showTour()
+}
+
+// ---------------------------------------------------------------- mini tutorial
+// Compare una volta per dispositivo; alzare TOUR_VERSION quando ci sono novità da raccontare.
+const TOUR_VERSION = '2'
+const tourSeen = () => { try { return localStorage.getItem('tour') === TOUR_VERSION } catch { return true } }
+
+function tourSteps() {
+  const steps = [
+    { art: `<span class="tour-logo">${emojiHTML(4, 64)}</span>`, title: 'Benvenuto nella nuova StayChill',
+      text: 'Nuova grafica, mappa a tutto schermo e un po\' di novità. Te le mostriamo in 30 secondi.' },
+    { art: `<div class="tour-emo">${[4, 3, 2, 1].map((n) => `<span>${emojiHTML(n, 34)}<small>${EMOJI[n].label}</small></span>`).join('')}</div>`, title: 'Vota i posti',
+      text: 'Su ogni posto scegli un\'emoji: da <b>Vai chill</b> ad <b>Assolutamente no</b>. Sulla mappa vince quella più votata.' },
+    { art: `<span class="tour-ico">${ico('compass', 56)}</span>`, title: 'Esplora',
+      text: 'La nuova prima schermata: spot recenti, i posti più chill vicino a te e quelli che aspettano il tuo voto.' },
+    { art: `<div class="chips tour-chips">${Object.values(TAGS).map((t) => `<span class="chip">${t.e} ${t.l}</span>`).join('')}</div>`, title: 'Tag e filtri',
+      text: 'Quando voti puoi dire com\'è un posto: natura, bagni, sicuro di sera, cani ok… Sulla General map filtri per tag e trovi solo quello che ti serve.' },
+    { art: `<span class="tour-ico">📚</span>`, title: 'Le tue liste',
+      text: 'Raccogli posti e spot in liste, tipo "Serata chill a Roma". Tienile per te, mandale con un link o rendile pubbliche per tutti.' },
+    { art: `<span class="tour-ico">🔗</span>`, title: 'Condividi',
+      text: 'Ogni posto, spot e lista ha il tasto <b>Condividi</b>: lo mandi su WhatsApp e chi lo apre ci arriva dritto.' },
+    { art: `<div class="tour-bdg">${['👣', '🧭', '🏅', '🚩', '📸', '📚'].map((e) => `<span>${e}</span>`).join('')}</div>`, title: 'Badge',
+      text: 'Vota, aggiungi posti, pubblica spot e crea liste: sblocchi i badge. Li trovi in Esplora e nel tuo profilo.' },
+  ]
+  steps.push({ art: `<span class="tour-ico tg-big">${TG_SVG}</span>`, title: 'Resta aggiornato',
+    text: 'Novità, aggiornamenti e nuove versioni dell\'app escono sul canale Telegram di StayChill. Iscriviti per non perderle.', tg: true })
+  return steps
+}
+
+function showTour(start = 0) {
+  const steps = tourSteps()
+  let i = start
+  document.querySelector('.tour')?.remove()
+  const el = document.createElement('div')
+  el.className = 'tour'
+  el.setAttribute('role', 'dialog')
+  el.setAttribute('aria-modal', 'true')
+  document.body.appendChild(el)
+  const done = () => { try { localStorage.setItem('tour', TOUR_VERSION) } catch {} el.remove() }
+  const render = () => {
+    const s = steps[i], last = i === steps.length - 1
+    el.innerHTML = `
+      <div class="tour-card">
+        ${last ? '' : '<button class="tour-skip" id="tourSkip">Salta</button>'}
+        <div class="tour-art" key="${i}">${s.art}</div>
+        <h2>${s.title}</h2>
+        <p>${s.text}</p>
+        ${s.tg ? `<a class="btn ghost wide tour-tg" href="${TELEGRAM_URL}" target="_blank" rel="noopener">Apri il canale Telegram</a>` : ''}
+        <div class="tour-dots">${steps.map((_, k) => `<i class="${k === i ? 'on' : ''}"></i>`).join('')}</div>
+        <div class="tour-nav">
+          ${i > 0 ? '<button class="btn ghost" id="tourBack">Indietro</button>' : '<span></span>'}
+          <button class="btn primary" id="tourNext">${last ? 'Inizia' : 'Avanti'}</button>
+        </div>
+      </div>`
+    const skip = $('#tourSkip'); if (skip) skip.onclick = done
+    $('#tourNext').onclick = () => (last ? done() : (i++, render()))
+    const back = $('#tourBack'); if (back) back.onclick = () => { i--; render() }
+  }
+  let x0 = null
+  el.addEventListener('touchstart', (e) => { x0 = e.touches[0].clientX }, { passive: true })
+  el.addEventListener('touchend', (e) => {
+    if (x0 == null) return
+    const dx = e.changedTouches[0].clientX - x0
+    x0 = null
+    if (dx < -50 && i < steps.length - 1) { i++; render() } else if (dx > 50 && i > 0) { i--; render() }
+  })
+  render()
 }
 
 // ---------------------------------------------------------------- ricerca
@@ -303,6 +437,7 @@ async function runSearch(submitted) {
 
 function pickGeo(r) {
   closeSearch()
+  if (state.tab === 'explore') switchTab('general')
   map.flyTo([r.lat, r.lng], r.zoom, { duration: 0.8 })
   if (searchMarker) searchMarker.remove()
   searchMarker = L.marker([r.lat, r.lng], {
@@ -325,7 +460,8 @@ function switchTab(tab) {
   stopPlacing()
   closeSheet()
   app.querySelectorAll('[data-tab]').forEach((b) => b.classList.toggle('on', b.dataset.tab === tab))
-  $('#tabTitle').textContent = TABS[tab].title
+  app.dataset.view = tab
+  $('#explore').hidden = tab !== 'explore'
   $('#fab').className = 'fab fab-' + tab
   loadTab()
 }
@@ -333,17 +469,24 @@ function switchTab(tab) {
 async function loadTab(force = false) {
   const tab = state.tab
   try {
-    if (tab === 'general') {
-      const [places, votes] = await Promise.all([api.listPlaces(), api.myVotes(state.user.id)])
-      state.places = places; state.myVotes = votes
+    if (tab === 'explore') {
+      const [places, mv, spots, marks, lists] = await Promise.all([
+        api.listPlaces(), api.myVotes(state.user.id), api.listSpots(), api.listMarks(),
+        api.listFeed().catch(() => []), // le liste esistono solo dopo aver eseguito 004_liste_tag.sql
+      ])
+      Object.assign(state, { places, myVotes: mv.votes, myTags: mv.tags, spots, marks, lists })
+    } else if (tab === 'general') {
+      const [places, mv] = await Promise.all([api.listPlaces(), api.myVotes(state.user.id)])
+      state.places = places; state.myVotes = mv.votes; state.myTags = mv.tags
     } else if (tab === 'mine') {
       state.marks = await api.listMarks()
     } else {
       state.spots = await api.listSpots()
     }
-    if (state.tab === tab) drawMarkers()
+    if (state.tab === tab) tab === 'explore' ? renderExplore() : drawMarkers()
     if (force) toast('Aggiornato')
     refreshAdminBadge()
+    if (tab === 'explore') openPendingLink()
   } catch (e) {
     toast(e.message, true)
   }
@@ -370,10 +513,25 @@ function pin(inner, cls = '', badge = '') {
   })
 }
 
+function renderTagBar() {
+  const bar = $('#tagBar')
+  if (!bar) return
+  const f = state.tagFilter
+  bar.innerHTML = `<button class="chip ${f ? '' : 'on'}" data-tag="">Tutti</button>` +
+    Object.entries(TAGS).map(([k, t]) => `<button class="chip ${f === k ? 'on' : ''}" data-tag="${k}">${t.e} ${t.l}</button>`).join('')
+  bar.querySelectorAll('[data-tag]').forEach((b) => (b.onclick = () => {
+    state.tagFilter = b.dataset.tag || null
+    renderTagBar()
+    drawMarkers()
+  }))
+}
+
 function drawMarkers() {
   layer.clearLayers()
   if (state.tab === 'general') {
+    renderTagBar()
     for (const p of state.places) {
+      if (state.tagFilter && !(p.tags || []).includes(state.tagFilter)) continue
       const inner = p.winner ? emojiHTML(p.winner, 26) : '<span class="q">?</span>'
       const cls = (p.winner ? `w${p.winner}` : 'empty') + (p.hidden ? ' is-hidden' : '')
       L.marker([p.lat, p.lng], { icon: pin(inner, cls, p.total > 1 ? p.total : '') })
@@ -404,6 +562,9 @@ async function locate(fly) {
   try {
     const pos = await Geolocation.getCurrentPosition({ enableHighAccuracy: true, timeout: 10000 })
     const ll = [pos.coords.latitude, pos.coords.longitude]
+    const first = !state.me
+    state.me = { lat: ll[0], lng: ll[1] }
+    if (first && state.tab === 'explore') renderExplore()
     if (!meMarker) {
       meMarker = L.marker(ll, { icon: L.divIcon({ className: 'pin-wrap', html: '<div class="me-dot"></div>', iconSize: [18, 18], iconAnchor: [9, 9] }), interactive: false, zIndexOffset: 1000 }).addTo(map)
     } else meMarker.setLatLng(ll)
@@ -434,6 +595,34 @@ function confirmPlacing() {
   if (state.tab === 'general') newPlaceForm(at)
   else if (state.tab === 'mine') newMarkForm(at)
   else newSpotForm(at)
+}
+
+function tagPicker(selected = [], disabled = false) {
+  return `<div class="chips">${Object.entries(TAGS).map(([k, t]) => `
+    <button type="button" class="chip ${selected.includes(k) ? 'on' : ''}" data-mytag="${k}" ${disabled ? 'disabled' : ''}>${t.e} ${t.l}</button>`).join('')}</div>`
+}
+
+// ---------------------------------------------------------------- condivisione
+async function share(title, param, value) {
+  const url = `${SHARE_BASE}?${param}=${encodeURIComponent(value)}`
+  if (navigator.share) {
+    try { await navigator.share({ title, text: `${title} su StayChill`, url }); return } catch (e) { if (e.name === 'AbortError') return }
+  }
+  try { await navigator.clipboard.writeText(url); toast('Link copiato: incollalo dove vuoi') } catch { prompt('Copia il link:', url) }
+}
+
+function openPendingLink() {
+  const l = pendingLink
+  if (!l) return
+  pendingLink = null
+  const q = new URLSearchParams(location.search)
+  ;['lista', 'luogo', 'spot'].forEach((k) => q.delete(k))
+  history.replaceState(null, '', location.pathname + (q.toString() ? '?' + q : ''))
+  if (l.kind === 'list') return openList(l.v)
+  const arr = l.kind === 'place' ? state.places : state.spots
+  const o = arr.find((x) => x.id === l.v)
+  if (!o) return toast('Questo posto non è più disponibile.', true)
+  pickLocal({ kind: l.kind, id: o.id, lat: o.lat, lng: o.lng })
 }
 
 function emojiPicker(selected) {
@@ -476,6 +665,93 @@ function enableSheetDrag() {
   })
 }
 
+// ---------------------------------------------------------------- 0. ESPLORA
+const fmtDist = (m) => (m < 1000 ? `${Math.round(m / 10) * 10} m` : `${(m / 1000).toFixed(1).replace('.', ',')} km`)
+
+function renderExplore() {
+  const box = $('#explore')
+  if (!box) return
+  const me = state.me
+  const near = (arr) => (me ? arr.map((o) => ({ o, d: distanceM(me, o) })).sort((a, b) => a.d - b.d) : arr.map((o) => ({ o, d: null })))
+  const visible = state.places.filter((p) => !p.hidden)
+  const chill = near(visible.filter((p) => p.winner === 4)).slice(0, 5)
+  const toVote = near(visible.filter((p) => state.myVotes[p.id] == null)).slice(0, 3)
+  const spots = state.spots.filter((s) => s.approved !== false && !s.hidden).slice(0, 10)
+  const mySpots = state.spots.filter((s) => s.user_id === state.user.id).length
+  const dist = (d) => (d == null ? '' : ` · ${fmtDist(d)}`)
+  const myLists = state.lists.filter((l) => l.user_id === state.user.id || l.saved)
+  const communityLists = state.lists.filter((l) => l.visibility === 'public' && l.user_id !== state.user.id).slice(0, 10)
+
+  const row = ({ o, d }, cta) => `
+    <button class="ex-row" data-place="${o.id}">
+      <span class="ex-ico ${o.winner ? 'w' + o.winner : 'empty'}">${o.winner ? emojiHTML(o.winner, 26) : '<span class="q">?</span>'}</span>
+      <span class="ex-txt"><b>${esc(o.name)}</b><small>${o.winner ? EMOJI[o.winner].label + ' · ' : ''}${o.total} ${o.total === 1 ? 'voto' : 'voti'}${dist(d)}${o.tags?.length ? ' · ' + o.tags.map((t) => TAGS[t]?.e || '').join('') : ''}</small></span>
+      ${cta ? '<span class="ex-cta">Vota</span>' : ico('arrow', 18)}
+    </button>`
+
+  box.innerHTML = `
+    <div class="ex-hello">
+      <h1>Ciao${state.username ? ' ' + esc(state.username) : ''} 👋</h1>
+      <p>${me ? 'Ecco cosa c\'è di chill intorno a te.' : 'Attiva la posizione per vedere cosa c\'è vicino a te.'}</p>
+    </div>
+    <div class="ex-stats">
+      <div><b>${Object.keys(state.myVotes).length}</b><span>voti dati</span></div>
+      <div><b>${state.marks.length}</b><span>posti salvati</span></div>
+      <div><b>${mySpots}</b><span>spot pubblicati</span></div>
+    </div>
+
+    ${tgClosed() ? '' : tgBox(true)}
+
+    ${badgesHTML()}
+
+    <div class="ex-head"><h2>Spot recenti</h2><button class="ex-more" data-go="spot">Mappa ${ico('arrow', 16)}</button></div>
+    <div class="ex-rail">
+      ${spots.map((s) => `
+        <button class="ex-card" data-spot="${s.id}">
+          <img src="${esc(api.photoUrl(s.photo_path))}" alt="" loading="lazy">
+          <span><b>${esc(s.title)}</b><small>di ${esc(s.username || 'utente')}${me ? ' · ' + fmtDist(distanceM(me, s)) : ''}</small></span>
+        </button>`).join('')}
+      <button class="ex-card add" data-add="spot">${ico('plus', 28)}<span><b>Pubblica uno spot</b><small>Foto di un posto bello</small></span></button>
+    </div>
+
+    ${communityLists.length ? `
+    <div class="ex-head"><h2>Liste della community</h2></div>
+    <div class="ex-rail">${communityLists.map(listCard).join('')}</div>` : ''}
+
+    <div class="ex-head"><h2>I più chill ${me ? 'vicino a te' : ''}</h2><button class="ex-more" data-go="general">Mappa ${ico('arrow', 16)}</button></div>
+    <div class="ex-list">
+      ${chill.length ? chill.map((x) => row(x)).join('') : `<button class="ex-empty" data-add="general">${ico('plus', 20)} Nessun posto “Vai chill” ancora: aggiungine uno</button>`}
+    </div>
+
+    ${toVote.length ? `
+    <div class="ex-head"><h2>Ci sei stato?</h2></div>
+    <p class="ex-sub">Il tuo voto aiuta gli altri a scegliere dove andare.</p>
+    <div class="ex-list">${toVote.map((x) => row(x, true)).join('')}</div>` : ''}
+
+    <div class="ex-head"><h2>Le tue liste</h2></div>
+    <div class="ex-rail">
+      ${myLists.map(listCard).join('')}
+      <button class="ex-card list add" id="exNewList">${ico('plus', 28)}<span><b>Nuova lista</b><small>Raccogli i tuoi posti</small></span></button>
+    </div>`
+
+  bindBadges(box)
+  const tgX = $('#tgClose')
+  if (tgX) tgX.onclick = () => { try { localStorage.setItem('tgClosed', '1') } catch {} tgX.parentElement.remove() }
+  box.querySelectorAll('[data-list]').forEach((b) => (b.onclick = () => busy(null, () => openList(b.dataset.list))))
+  $('#exNewList').onclick = () => listForm()
+  const place = (id) => state.places.find((p) => p.id === id)
+  box.querySelectorAll('[data-place]').forEach((b) => (b.onclick = () => {
+    const p = place(+b.dataset.place)
+    if (p) pickLocal({ kind: 'place', id: p.id, lat: p.lat, lng: p.lng })
+  }))
+  box.querySelectorAll('[data-spot]').forEach((b) => (b.onclick = () => {
+    const s = state.spots.find((x) => x.id === +b.dataset.spot)
+    if (s) pickLocal({ kind: 'spot', id: s.id, lat: s.lat, lng: s.lng })
+  }))
+  box.querySelectorAll('[data-go]').forEach((b) => (b.onclick = () => switchTab(b.dataset.go)))
+  box.querySelectorAll('[data-add]').forEach((b) => (b.onclick = () => { switchTab(b.dataset.add); startPlacing() }))
+}
+
 // ---------------------------------------------------------------- 1. GENERAL MAP
 function newPlaceForm(at) {
   const near = state.places
@@ -490,11 +766,19 @@ function newPlaceForm(at) {
     <label>Nome del luogo<input id="pName" maxlength="60" placeholder="es. Panchina del laghetto"></label>
     <p class="label">Il tuo voto</p>
     ${emojiPicker(null)}
+    <p class="label">Com'è? (facoltativo)</p>
+    ${tagPicker()}
     <button class="btn primary wide" id="pSave">Aggiungi alla mappa</button>`)
   let chosen = null
+  const tags = new Set()
   body.querySelectorAll('.pick').forEach((b) => (b.onclick = () => {
     chosen = +b.dataset.emoji
     body.querySelectorAll('.pick').forEach((x) => x.classList.toggle('on', x === b))
+  }))
+  body.querySelectorAll('[data-mytag]').forEach((b) => (b.onclick = () => {
+    const t = b.dataset.mytag
+    tags.has(t) ? tags.delete(t) : tags.add(t)
+    b.classList.toggle('on', tags.has(t))
   }))
   if (near) $('#openNear').onclick = () => openPlace(near.p.id)
   $('#pSave').onclick = (e) => busy(e.currentTarget, async () => {
@@ -502,7 +786,7 @@ function newPlaceForm(at) {
     if (!name) return toast('Dai un nome al luogo.', true)
     if (!chosen) return toast('Scegli un\'emoji.', true)
     const id = await api.addPlace(name, at.lat, at.lng)
-    await api.setVote(id, state.user.id, chosen)
+    await api.setVote(id, state.user.id, chosen, [...tags])
     closeSheet()
     await loadTab()
     toast('Luogo aggiunto')
@@ -528,11 +812,18 @@ function openPlace(id) {
         <div class="bar"><i style="width:${(p['c' + n] / max) * 100}%;background:${EMOJI[n].color}"></i></div>
         <b>${p['c' + n]}</b></div>`).join('')}
     </div>
+    ${p.tags?.length ? `<div class="chips static">${p.tags.map((t) => `<span class="chip">${TAGS[t]?.e} ${TAGS[t]?.l}</span>`).join('')}</div>` : ''}
     <p class="label">${mine ? 'Il tuo voto (tocca di nuovo per toglierlo)' : 'Vota questo luogo'}</p>
     ${emojiPicker(mine)}
+    <p class="label">Com'è? ${mine ? '' : '<span class="hint-inline">· prima vota</span>'}</p>
+    ${tagPicker(state.myTags[id] || [], !mine)}
     ${p.hidden ? '<div class="notice">Nascosto agli altri per segnalazioni.</div>' : ''}
     <div class="row">
       <a class="btn ghost" href="${directionsLink(p.lat, p.lng)}">Portami qui</a>
+      <button class="btn ghost" id="pShare">Condividi</button>
+    </div>
+    <div class="row">
+      <button class="btn ghost" id="pList">${ico('plus', 18)} Aggiungi a lista</button>
       ${p.created_by !== state.user.id ? '<button class="btn ghost" id="pRep">Segnala</button>' : ''}
     </div>
     ${modRow(p.created_by === state.user.id, p.created_by, p.hidden, p.reports)}`)
@@ -540,10 +831,21 @@ function openPlace(id) {
     const n = +b.dataset.emoji
     const next = mine === n ? null : n
     body.querySelectorAll('.pick').forEach((x) => (x.disabled = true))
-    await api.setVote(id, state.user.id, next)
+    await api.setVote(id, state.user.id, next, state.myTags[id] || [])
     await loadTab()
     openPlace(id)
   })))
+  body.querySelectorAll('[data-mytag]').forEach((b) => (b.onclick = () => busy(null, async () => {
+    const cur = new Set(state.myTags[id] || [])
+    const t = b.dataset.mytag
+    cur.has(t) ? cur.delete(t) : cur.add(t)
+    b.classList.toggle('on', cur.has(t))
+    await api.setVote(id, state.user.id, mine, [...cur])
+    await loadTab()
+    openPlace(id)
+  })))
+  $('#pShare').onclick = () => share(p.name, 'luogo', id)
+  $('#pList').onclick = (e) => busy(e.currentTarget, () => addToList({ place_id: id }))
   const rep = $('#pRep')
   if (rep) rep.onclick = (e) => {
     if (!confirm(`Segnalare "${p.name}" come inappropriato?`)) return
@@ -678,10 +980,16 @@ function openSpot(id) {
     ${s.approved === false ? `<div class="notice">${own && !state.admin ? 'In attesa di approvazione: per ora lo vedi solo tu.' : 'In attesa di approvazione: gli altri utenti non lo vedono ancora.'}</div>` : ''}
     <div class="row">
       <a class="btn ghost" href="${directionsLink(s.lat, s.lng)}">Portami qui</a>
+      <button class="btn ghost" id="sShare">Condividi</button>
+    </div>
+    <div class="row">
+      <button class="btn ghost" id="sList">${ico('plus', 18)} Aggiungi a lista</button>
       ${!own ? '<button class="btn ghost" id="sRep">Segnala</button>' : ''}
     </div>
     ${modRow(own, s.user_id, s.hidden, s.reports, s.approved === false)}`)
   bindMod({ kind: 'spot', id, authorId: s.user_id, remove: () => api.deleteSpot(s) })
+  $('#sShare').onclick = () => share(s.title, 'spot', id)
+  $('#sList').onclick = (e) => busy(e.currentTarget, () => addToList({ spot_id: id }))
   const rep = $('#sRep')
   if (rep) rep.onclick = (e) => {
     if (!confirm('Segnalare questa foto come inappropriata?')) return
@@ -689,15 +997,186 @@ function openSpot(id) {
   }
 }
 
+// ---------------------------------------------------------------- 4. LISTE
+const refreshLists = async () => { state.lists = await api.listFeed() }
+
+function listCard(l) {
+  return `<button class="ex-card list" data-list="${esc(l.code)}">
+    ${l.cover ? `<img src="${esc(api.photoUrl(l.cover))}" alt="" loading="lazy">` : `<span class="lc-art">${ico('map', 34)}</span>`}
+    <span><b>${esc(l.title)}</b><small>${VIS[l.visibility].icon} ${l.items} ${l.items === 1 ? 'posto' : 'posti'}${l.user_id !== state.user.id ? ' · di ' + esc(l.username || 'utente') : ''}${l.saves ? ` · ♥ ${l.saves}` : ''}</small></span>
+  </button>`
+}
+
+async function openList(code) {
+  const res = await api.listByCode(code)
+  if (!res?.list) return toast('Lista non trovata o privata.', true)
+  if (!state.places.length || !state.spots.length) {
+    const [places, spots] = await Promise.all([api.listPlaces(), api.listSpots()])
+    Object.assign(state, { places, spots })
+  }
+  const l = res.list
+  const own = l.user_id === state.user.id
+  const rows = res.items.map((it) => ({ it, p: it.place_id && state.places.find((x) => x.id === it.place_id), s: it.spot_id && state.spots.find((x) => x.id === it.spot_id) })).filter((x) => x.p || x.s)
+  const row = ({ it, p, s }) => `
+    <div class="li">
+      <button class="ex-row" data-open="${p ? 'place' : 'spot'}:${p ? p.id : s.id}">
+        ${p
+          ? `<span class="ex-ico ${p.winner ? 'w' + p.winner : 'empty'}">${p.winner ? emojiHTML(p.winner, 26) : '<span class="q">?</span>'}</span>`
+          : `<span class="ex-ico photo"><img src="${esc(api.photoUrl(s.photo_path))}" alt=""></span>`}
+        <span class="ex-txt"><b>${esc(p ? p.name : s.title)}</b><small>${p ? `${p.winner ? EMOJI[p.winner].label + ' · ' : ''}${p.total} ${p.total === 1 ? 'voto' : 'voti'}` : 'Spot · di ' + esc(s.username || 'utente')}${state.me ? ' · ' + fmtDist(distanceM(state.me, p || s)) : ''}</small></span>
+      </button>
+      ${own ? `<button class="li-del" data-del="${it.id}" aria-label="Togli dalla lista">${ico('close', 18)}</button>` : ''}
+    </div>`
+  const body = openSheet(`
+    <div class="list-top">
+      <span class="lc-badge">${VIS[l.visibility].icon} ${VIS[l.visibility].label}</span>
+      <h2>${esc(l.title)}</h2>
+      <p class="muted">di <b>${esc(l.username || 'utente')}</b> · ${rows.length} ${rows.length === 1 ? 'posto' : 'posti'}${l.saves ? ` · salvata da ${l.saves}` : ''}</p>
+      ${l.description ? `<p class="note">${esc(l.description)}</p>` : ''}
+    </div>
+    <div class="row">
+      ${l.visibility !== 'private' ? '<button class="btn ghost" id="lShare">Condividi</button>' : ''}
+      ${own ? '<button class="btn ghost" id="lEdit">Modifica</button>' : `<button class="btn ${l.saved ? 'ghost' : 'primary'}" id="lSave">${l.saved ? '♥ Salvata' : '♡ Salva'}</button>`}
+    </div>
+    <p class="label">Posti</p>
+    <div class="ex-list">${rows.length ? rows.map(row).join('') : '<p class="muted">Ancora vuota. Apri un luogo o uno spot e tocca <b>Aggiungi a lista</b>.</p>'}</div>
+    ${state.admin ? '<button class="btn danger wide" id="lDel">Elimina lista</button>' : ''}`)
+  body.querySelectorAll('[data-open]').forEach((b) => (b.onclick = () => {
+    const [kind, id] = b.dataset.open.split(':')
+    const o = (kind === 'place' ? state.places : state.spots).find((x) => x.id === +id)
+    pickLocal({ kind, id: o.id, lat: o.lat, lng: o.lng })
+  }))
+  body.querySelectorAll('[data-del]').forEach((b) => (b.onclick = () => busy(b, async () => {
+    await api.removeListItem(+b.dataset.del); await refreshLists(); openList(code)
+  })))
+  const sh = $('#lShare'); if (sh) sh.onclick = () => share(l.title, 'lista', l.code)
+  const ed = $('#lEdit'); if (ed) ed.onclick = () => listForm(l, () => openList(code))
+  const sv = $('#lSave'); if (sv) sv.onclick = (e) => busy(e.currentTarget, async () => {
+    await api.saveList(code, !l.saved); await refreshLists()
+    if (state.tab === 'explore') renderExplore()
+    toast(l.saved ? 'Tolta dalle salvate' : 'Lista salvata'); openList(code)
+  })
+  const del = $('#lDel'); if (del) del.onclick = (e) => {
+    if (!confirm(`Eliminare la lista "${l.title}"? Non si può annullare.`)) return
+    busy(e.currentTarget, async () => {
+      await api.deleteList(l.id); await refreshLists(); closeSheet()
+      if (state.tab === 'explore') renderExplore()
+      toast('Lista eliminata')
+    })
+  }
+}
+
+function listForm(l = null, after = null) {
+  let vis = l?.visibility || 'link'
+  const body = openSheet(`
+    <h2>${l ? 'Modifica lista' : 'Nuova lista'}</h2>
+    <label>Titolo<input id="lTitle" maxlength="60" value="${esc(l?.title || '')}" placeholder="es. Serata chill a Roma"></label>
+    <label>Descrizione (facoltativa)<textarea id="lDesc" maxlength="300" rows="2">${esc(l?.description || '')}</textarea></label>
+    <p class="label">Chi può vederla</p>
+    <div class="vis">${Object.entries(VIS).map(([k, v]) => `
+      <button type="button" data-vis="${k}" class="${k === vis ? 'on' : ''}"><b>${v.icon} ${v.label}</b><small>${v.hint}</small></button>`).join('')}</div>
+    <button class="btn primary wide" id="lSubmit">${l ? 'Salva modifiche' : 'Crea lista'}</button>`)
+  body.querySelectorAll('[data-vis]').forEach((b) => (b.onclick = () => {
+    vis = b.dataset.vis
+    body.querySelectorAll('[data-vis]').forEach((x) => x.classList.toggle('on', x === b))
+  }))
+  $('#lSubmit').onclick = (e) => busy(e.currentTarget, async () => {
+    const title = $('#lTitle').value.trim()
+    if (!title) return toast('Dai un titolo alla lista.', true)
+    const fields = { title, description: $('#lDesc').value.trim() || null, visibility: vis }
+    let created = null
+    if (l) await api.updateList(l.id, fields)
+    else created = await api.createList(fields)
+    await refreshLists()
+    if (state.tab === 'explore') renderExplore()
+    if (after) return after(created && { ...created, title })
+    toast(l ? 'Lista aggiornata' : 'Lista creata')
+    openList(l ? l.code : created.code)
+  })
+}
+
+async function addToList(ref) {
+  await refreshLists()
+  const mine = state.lists.filter((l) => l.user_id === state.user.id)
+  const items = await api.myListItems(mine.map((l) => l.id))
+  const key = ref.place_id ? 'place_id' : 'spot_id'
+  const inList = (l) => items.find((i) => i.list_id === l.id && i[key] === ref[key])
+  const body = openSheet(`
+    <h2>Aggiungi a lista</h2>
+    <p class="muted">${mine.length ? 'Tocca una lista per aggiungere o togliere questo posto.' : 'Non hai ancora liste: creane una.'}</p>
+    <div class="ex-list" style="margin-top:14px">${mine.map((l) => `
+      <button class="ex-row ${inList(l) ? 'in' : ''}" data-lid="${l.id}">
+        <span class="ex-ico lc">${VIS[l.visibility].icon}</span>
+        <span class="ex-txt"><b>${esc(l.title)}</b><small>${l.items} ${l.items === 1 ? 'posto' : 'posti'} · ${VIS[l.visibility].label}</small></span>
+        <span class="check">${inList(l) ? '✓' : ''}</span>
+      </button>`).join('')}</div>
+    <button class="btn ghost wide" id="newList">${ico('plus', 18)} Nuova lista</button>`)
+  body.querySelectorAll('[data-lid]').forEach((b) => (b.onclick = () => busy(null, async () => {
+    const l = mine.find((x) => x.id === +b.dataset.lid)
+    const it = inList(l)
+    if (it) await api.removeListItem(it.id)
+    else await api.addListItem(l.id, ref)
+    toast(it ? `Tolto da "${l.title}"` : `Aggiunto a "${l.title}"`)
+    await addToList(ref)
+  })))
+  $('#newList').onclick = () => listForm(null, async (created) => {
+    await api.addListItem(created.id, ref)
+    toast(`Aggiunto a "${created.title}"`)
+    await addToList(ref)
+  })
+}
+
+// ---------------------------------------------------------------- badge
+function badges() {
+  const me = state.user.id
+  const votes = Object.keys(state.myVotes).length
+  const places = state.places.filter((p) => p.created_by === me).length
+  const spots = state.spots.filter((s) => s.user_id === me && s.approved !== false).length
+  const lists = state.lists.filter((l) => l.user_id === me && l.visibility === 'public').length
+  return [
+    { icon: '👣', name: 'Primo passo', desc: 'Dai il tuo primo voto', have: votes, need: 1 },
+    { icon: '🧭', name: 'Esploratore', desc: 'Vota 10 posti', have: votes, need: 10 },
+    { icon: '🏅', name: 'Guida locale', desc: 'Vota 50 posti', have: votes, need: 50 },
+    { icon: '🚩', name: 'Pioniere', desc: 'Aggiungi 5 luoghi', have: places, need: 5 },
+    { icon: '📸', name: 'Fotografo', desc: 'Pubblica 3 spot approvati', have: spots, need: 3 },
+    { icon: '📚', name: 'Curatore', desc: 'Crea una lista pubblica', have: lists, need: 1 },
+  ].map((b) => ({ ...b, done: b.have >= b.need }))
+}
+
+function badgesHTML() {
+  const list = badges()
+  const done = list.filter((b) => b.done).length
+  return `
+    <div class="ex-head"><h2>I tuoi badge</h2><span class="ex-count">${done}/${list.length}</span></div>
+    <div class="ex-rail badges">${list.map((b, i) => `
+      <button class="bdg ${b.done ? 'done' : ''}" data-badge="${i}">
+        <span class="bdg-ico">${b.icon}</span>
+        <b>${b.name}</b>
+        ${b.done ? '<small>Ottenuto</small>' : `<span class="bdg-bar"><i style="width:${Math.min(100, (b.have / b.need) * 100)}%"></i></span><small>${Math.min(b.have, b.need)}/${b.need}</small>`}
+      </button>`).join('')}</div>`
+}
+function bindBadges(root) {
+  const list = badges()
+  root.querySelectorAll('[data-badge]').forEach((b) => (b.onclick = () => {
+    const x = list[+b.dataset.badge]
+    toast(`${x.icon} ${x.name}: ${x.desc}${x.done ? ' ✓' : ''}`)
+  }))
+}
+
 // ---------------------------------------------------------------- legenda e account
 function showLegend() {
   openSheet(`
     <h2>Come funziona</h2>
     <div class="legend">${[1, 2, 3, 4].map((n) => `<div>${emojiHTML(n, 30)}<b>${EMOJI[n].label}</b></div>`).join('')}</div>
+    <p class="muted"><b>Esplora</b>: spot recenti, liste, badge, i posti più chill vicino a te e quelli che puoi votare.</p>
+    <p class="muted"><b>Tag</b>: quando voti puoi dire com'è un posto (natura, bagni, sicuro di sera…). Sulla General map puoi filtrare per tag.</p>
+    <p class="muted"><b>Liste</b>: raccogli posti e spot, poi tienile per te, mandale con un link o rendile pubbliche.</p>
     <p class="muted"><b>General map</b>: ognuno vota i luoghi; sulla mappa compare l'emoji scelta più volte. A parità vince la più prudente.</p>
     <p class="muted"><b>My map</b>: i tuoi segni, visibili solo a te.</p>
     <p class="muted"><b>Spot</b>: foto di posti belli dove fermarsi, visibili a tutti.</p>
-    <p class="muted">Tocca <b>+</b>, sposta la mappa sul punto e premi <b>Qui</b>.</p>`)
+    <p class="muted">Tocca <b>+</b>, sposta la mappa sul punto e premi <b>Qui</b>.</p>
+    <button class="btn ghost wide" id="tourAgain">Rivedi il tutorial</button>`)
+  $('#tourAgain').onclick = () => { closeSheet(); showTour() }
 }
 
 function showAccount() {
@@ -705,9 +1184,12 @@ function showAccount() {
     <h2>${esc(state.username || 'Account')}</h2>
     <p class="muted">${esc(state.user.email || '')}${state.admin ? ' · <b>amministratore</b>' : ''}</p>
     ${state.banned ? '<div class="notice">Il tuo account è stato bloccato: puoi guardare la mappa ma non pubblicare, votare o segnalare.</div>' : ''}
+    <div class="acc-badges">${badgesHTML()}</div>
+    ${tgBox(false)}
     ${state.admin ? '<button class="btn primary wide" id="queueBtn">Segnalazioni e contenuti nascosti</button>' : ''}
     ${installHint() ? `<div style="margin-top:14px">${installHint()}</div>` : ''}
     <button class="btn ghost wide" id="logout">Esci</button>`)
+  bindBadges($('#sheetBody'))
   $('#logout').onclick = () => { closeSheet(); api.signOut() }
   const q = $('#queueBtn')
   if (q) q.onclick = (e) => busy(e.currentTarget, showQueue)
